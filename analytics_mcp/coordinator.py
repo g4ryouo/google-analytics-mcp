@@ -41,7 +41,9 @@ from analytics_mcp.tools.admin.info import (
 from analytics_mcp.tools.admin.config import (
     create_custom_dimension,
     create_key_event,
+    get_enhanced_measurement_settings,
     list_key_events,
+    set_outbound_clicks_enabled,
 )
 from analytics_mcp.tools.client import (
     set_allow_write,
@@ -90,6 +92,7 @@ read_only_tools = [
     FunctionTool(get_property_details),
     FunctionTool(list_property_annotations),
     FunctionTool(list_key_events),
+    FunctionTool(get_enhanced_measurement_settings),
     FunctionTool(get_custom_dimensions_and_metrics),
     run_report_with_description,
     run_realtime_report_with_description,
@@ -102,6 +105,7 @@ write_tools = [
     FunctionTool(create_property_annotation),
     FunctionTool(create_custom_dimension),
     FunctionTool(create_key_event),
+    FunctionTool(set_outbound_clicks_enabled),
 ]
 
 _READ_ONLY_TOOL_NAMES = {t.name for t in read_only_tools}

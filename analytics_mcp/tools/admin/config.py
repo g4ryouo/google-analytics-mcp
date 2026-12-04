@@ -14,7 +14,7 @@
 
 """Tools for managing Google Analytics property configuration.
 
-The create_* tools are write operations. They are only registered when the
+The create_* and set_* tools are write operations. They are only registered when the
 user opts in with the --allow-write flag (see coordinator.py).
 """
 
@@ -26,8 +26,12 @@ from analytics_mcp.tools.utils import (
     construct_property_rn,
     proto_to_dict,
 )
-from analytics_mcp.tools.client import create_admin_api_client
-from google.analytics import admin_v1beta
+from analytics_mcp.tools.client import (
+    create_admin_alpha_api_client,
+    create_admin_api_client,
+)
+from google.analytics import admin_v1alpha, admin_v1beta
+from google.protobuf import field_mask_pb2
 
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _VALID_SCOPES = ("EVENT", "USER", "ITEM")
@@ -220,6 +224,93 @@ async def create_key_event(
 
     def _sync_call():
         return create_admin_api_client().create_key_event(request=request)
+
+    response = await asyncio.to_thread(_sync_call)
+    return proto_to_dict(response)
+
+
+# --- Enhanced measurement (web data streams) ---------------------------------
+# Only outbound click collection can be changed here. The scope is kept narrow on
+# purpose: turning off other enhanced measurement events (page views, scrolls,
+# site search, ...) is not exposed.
+
+_STREAM_ID_RE = re.compile(r"^[0-9]+$")
+
+
+def _enhanced_measurement_name(
+    property_id: int | str, data_stream_id: int | str
+) -> str:
+    """Builds properties/{p}/dataStreams/{s}/enhancedMeasurementSettings."""
+    stream = str(data_stream_id).strip()
+    if stream.startswith("dataStreams/"):
+        stream = stream[len("dataStreams/") :]
+    if not _STREAM_ID_RE.match(stream):
+        raise ValueError(
+            "data_stream_id must be the numeric web data stream ID, for "
+            "example 1234567890."
+        )
+    return (
+        f"{construct_property_rn(property_id)}/dataStreams/{stream}"
+        "/enhancedMeasurementSettings"
+    )
+
+
+async def get_enhanced_measurement_settings(
+    property_id: int | str, data_stream_id: int | str
+) -> Dict[str, Any]:
+    """Returns the enhanced measurement settings of a web data stream.
+
+    Shows which automatically collected events are on (page views, scrolls,
+    outbound clicks, site search, form interactions, video engagement, file
+    downloads).
+
+    Args:
+        property_id: The Google Analytics property ID. Accepted formats are:
+          - A number
+          - A string consisting of 'properties/' followed by a number
+        data_stream_id: The numeric ID of the web data stream.
+    """
+    name = _enhanced_measurement_name(property_id, data_stream_id)
+
+    def _sync_call():
+        return create_admin_alpha_api_client().get_enhanced_measurement_settings(
+            name=name
+        )
+
+    response = await asyncio.to_thread(_sync_call)
+    return proto_to_dict(response)
+
+
+async def set_outbound_clicks_enabled(
+    property_id: int | str, data_stream_id: int | str, enabled: bool
+) -> Dict[str, Any]:
+    """Turns outbound click collection on or off for a web data stream.
+
+    Outbound click events record the full destination URL (link_url) of links
+    that leave the site. Turn it off when outbound links can carry data that
+    should not be sent to Google Analytics. Only this one setting is changed;
+    other enhanced measurement events are left as they are. Requires the
+    Editor role on the property.
+
+    Args:
+        property_id: The Google Analytics property ID. Accepted formats are:
+          - A number
+          - A string consisting of 'properties/' followed by a number
+        data_stream_id: The numeric ID of the web data stream.
+        enabled: True to collect outbound clicks, False to stop collecting them.
+    """
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be true or false.")
+    name = _enhanced_measurement_name(property_id, data_stream_id)
+    settings = admin_v1alpha.EnhancedMeasurementSettings(
+        name=name, outbound_clicks_enabled=enabled
+    )
+    update_mask = field_mask_pb2.FieldMask(paths=["outbound_clicks_enabled"])
+
+    def _sync_call():
+        return create_admin_alpha_api_client().update_enhanced_measurement_settings(
+            enhanced_measurement_settings=settings, update_mask=update_mask
+        )
 
     response = await asyncio.to_thread(_sync_call)
     return proto_to_dict(response)

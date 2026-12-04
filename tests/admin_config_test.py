@@ -296,3 +296,67 @@ class TestConfigToolRegistration(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+_ALPHA_FACTORY = "analytics_mcp.tools.admin.config.create_admin_alpha_api_client"
+
+
+class TestEnhancedMeasurement(unittest.IsolatedAsyncioTestCase):
+    """Test cases for get_enhanced_measurement_settings and set_outbound_clicks_enabled."""
+
+    @patch(_ALPHA_FACTORY)
+    async def test_get_settings_uses_stream_resource_name(self, mock_create_client):
+        mock_client = MagicMock()
+        mock_create_client.return_value = mock_client
+        from google.analytics import admin_v1alpha
+
+        mock_client.get_enhanced_measurement_settings.return_value = (
+            admin_v1alpha.EnhancedMeasurementSettings(
+                name="properties/12345/dataStreams/678/enhancedMeasurementSettings",
+                stream_enabled=True,
+                outbound_clicks_enabled=True,
+            )
+        )
+        result = await config.get_enhanced_measurement_settings("properties/12345", 678)
+        mock_client.get_enhanced_measurement_settings.assert_called_once_with(
+            name="properties/12345/dataStreams/678/enhancedMeasurementSettings"
+        )
+        self.assertTrue(result["outbound_clicks_enabled"])
+
+    @patch(_ALPHA_FACTORY)
+    async def test_set_outbound_clicks_only_touches_that_field(self, mock_create_client):
+        mock_client = MagicMock()
+        mock_create_client.return_value = mock_client
+        from google.analytics import admin_v1alpha
+
+        mock_client.update_enhanced_measurement_settings.return_value = (
+            admin_v1alpha.EnhancedMeasurementSettings(
+                name="properties/12345/dataStreams/678/enhancedMeasurementSettings",
+                outbound_clicks_enabled=False,
+            )
+        )
+        result = await config.set_outbound_clicks_enabled(12345, "678", False)
+        kwargs = mock_client.update_enhanced_measurement_settings.call_args.kwargs
+        self.assertEqual(list(kwargs["update_mask"].paths), ["outbound_clicks_enabled"])
+        settings = kwargs["enhanced_measurement_settings"]
+        self.assertEqual(
+            settings.name,
+            "properties/12345/dataStreams/678/enhancedMeasurementSettings",
+        )
+        self.assertFalse(settings.outbound_clicks_enabled)
+        self.assertFalse(result.get("outbound_clicks_enabled", False))
+
+    async def test_rejects_bad_stream_id_and_non_bool(self):
+        with self.assertRaises(ValueError):
+            await config.get_enhanced_measurement_settings(12345, "abc")
+        with self.assertRaises(ValueError):
+            await config.set_outbound_clicks_enabled(12345, "678/../1", False)
+        with self.assertRaises(ValueError):
+            await config.set_outbound_clicks_enabled(12345, 678, "false")
+
+    def test_registration_read_vs_write(self):
+        read_names = {t.name for t in coordinator.read_only_tools}
+        write_names = {t.name for t in coordinator.write_tools}
+        self.assertIn("get_enhanced_measurement_settings", read_names)
+        self.assertNotIn("set_outbound_clicks_enabled", read_names)
+        self.assertIn("set_outbound_clicks_enabled", write_names)
